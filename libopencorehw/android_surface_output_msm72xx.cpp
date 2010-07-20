@@ -80,7 +80,8 @@ OSCL_EXPORT_REF bool AndroidSurfaceOutputMsm72xx::initCheck()
     int frameSize;
 
     // MSM72xx hardware codec uses semi-planar format
-    if (iVideoSubFormat == PVMF_MIME_YUV420_SEMIPLANAR_YVU) {
+    if ((iVideoSubFormat == PVMF_MIME_YUV420_SEMIPLANAR_YVU) ||
+        (iVideoSubFormat == PVMF_MIME_YUV420_SEMIPLANAR_YVU_INTERLACE)){
         LOGV("using hardware codec");
         mHardwareCodec = true;
     } else {
@@ -136,7 +137,9 @@ PVMFStatus AndroidSurfaceOutputMsm72xx::writeFrameBuf(uint8* aData, uint32 aData
             LOGV("private data pointer is 0%p\n", data_header_info.private_data_ptr);
 
             // check for correct video format
-            if (iVideoSubFormat != PVMF_MIME_YUV420_SEMIPLANAR_YVU) return PVMFFailure;
+            if ((iVideoSubFormat != PVMF_MIME_YUV420_SEMIPLANAR_YVU) &&
+                (iVideoSubFormat != PVMF_MIME_YUV420_SEMIPLANAR_YVU_INTERLACE))
+                    return PVMFFailure;
 
             uint32 fd;
             if (!getPmemFd(data_header_info.private_data_ptr, &fd)) {
@@ -154,8 +157,16 @@ PVMFStatus AndroidSurfaceOutputMsm72xx::writeFrameBuf(uint8* aData, uint32 aData
             heap->slap();
 
             // register frame buffers with SurfaceFlinger
-            mBufferHeap = ISurface::BufferHeap(iVideoDisplayWidth, iVideoDisplayHeight, 
-                    iVideoWidth, iVideoHeight, PIXEL_FORMAT_YCbCr_420_SP, heap);
+            if(iVideoSubFormat == PVMF_MIME_YUV420_SEMIPLANAR_YVU_INTERLACE) {
+                LOGV("creating buffers for %s video format\n", "PVMF_MIME_YUV420_SEMIPLANAR_YVU_INTERLACE");
+                mBufferHeap = ISurface::BufferHeap(iVideoDisplayWidth, iVideoDisplayHeight,
+                                  iVideoWidth, iVideoHeight, PIXEL_FORMAT_YCrCb_420_SP_INTERLACE, heap);
+            } else {
+                LOGV("creating buffers for %s video format\n", "PVMF_MIME_YUV420_SEMIPLANAR_YVU");
+                mBufferHeap = ISurface::BufferHeap(iVideoDisplayWidth, iVideoDisplayHeight,
+                                  iVideoWidth, iVideoHeight, PIXEL_FORMAT_YCbCr_420_SP, heap);
+            }
+
             master.clear();
             mSurface->registerBuffers(mBufferHeap);
         }
