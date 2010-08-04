@@ -3222,7 +3222,6 @@ status_t QualcommCameraHardware::setParameters(const CameraParameters& params)
     if ((rc = setSharpness(params)))    final_rc = rc;
     if ((rc = setContinuousAf(params)))  final_rc = rc;
     if ((rc = setTouchAfAec(params)))   final_rc = rc;
-    if ((rc = setContrast(params)))     final_rc = rc;
     if ((rc = setSaturation(params)))   final_rc = rc;
     if ((rc = setSceneMode(params)))    final_rc = rc;
     if ((rc = setContrast(params)))     final_rc = rc;
@@ -4398,24 +4397,32 @@ status_t QualcommCameraHardware::setLensshadeValue(const CameraParameters& param
 
 status_t QualcommCameraHardware::setContinuousAf(const CameraParameters& params)
 {
-    const char *str = params.get(CameraParameters::KEY_CONTINUOUS_AF);
-    if (str != NULL) {
-        int value = attr_lookup(continuous_af,
-                                    sizeof(continuous_af) / sizeof(str_map), str);
-        if (value != NOT_FOUND) {
-            int8_t temp = (int8_t)value;
-            mParameters.set(CameraParameters::KEY_CONTINUOUS_AF, str);
+    if(sensorType->hasAutoFocusSupport) {
+        const char *str = params.get(CameraParameters::KEY_CONTINUOUS_AF);
+        if (str != NULL) {
+            int value = attr_lookup(continuous_af,
+                    sizeof(continuous_af) / sizeof(str_map), str);
+            if (value != NOT_FOUND) {
+                int8_t temp = (int8_t)value;
+                mParameters.set(CameraParameters::KEY_CONTINUOUS_AF, str);
 
-            native_set_parm(CAMERA_SET_CAF, sizeof(int8_t), (void *)&temp);
-            return NO_ERROR;
+                native_set_parm(CAMERA_SET_CAF, sizeof(int8_t), (void *)&temp);
+                return NO_ERROR;
+            }
         }
+        LOGE("Invalid continuous Af value: %s", (str == NULL) ? "NULL" : str);
+        return BAD_VALUE;
     }
-    LOGE("Invalid continuous Af value: %s", (str == NULL) ? "NULL" : str);
-    return BAD_VALUE;
+    return NO_ERROR;
 }
 
 status_t QualcommCameraHardware::setTouchAfAec(const CameraParameters& params)
 {
+    if(!strcmp(sensorType->name, "2mp")) {
+        LOGI("Parameter Touch AF/AEC is not supported for this sensor");
+        return NO_ERROR;
+    }
+    
     int x, y;
 
     params.getTouchIndexAec(&x, &y);
@@ -4484,6 +4491,11 @@ status_t  QualcommCameraHardware::setISOValue(const CameraParameters& params) {
 
 status_t QualcommCameraHardware::setSceneMode(const CameraParameters& params)
 {
+    if(!strcmp(sensorType->name, "2mp")) {
+        LOGI("Parameter Scenemode is not supported for this sensor");
+        return NO_ERROR;
+    }
+    
     const char *str = params.get(CameraParameters::KEY_SCENE_MODE);
 
     if (str != NULL) {
