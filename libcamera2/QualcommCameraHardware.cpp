@@ -284,7 +284,8 @@ exif_tags_info_t exif_data[MAX_EXIF_TABLE_ENTRIES];
 static zoom_crop_info zoomCropInfo;
 static void *mLastQueuedFrame = NULL;
 #define RECORD_BUFFERS_7x30 8
-#define RECORD_BUFFERS_8x50 6
+#define RECORD_BUFFERS 8
+#define RECORD_BUFFERS_8x50 8
 static int kRecordBufferCount;
 
 
@@ -3446,10 +3447,7 @@ bool QualcommCameraHardware::initRecord()
 
     mRecordFrameSize = (mDimension.video_width  * mDimension.video_height *3)/2;
 
-    if( mCurrentTarget == TARGET_QSD8250 )
-        pmem_region = "/dev/pmem_smipool";
-    else
-        pmem_region = "/dev/pmem_adsp";
+    pmem_region = "/dev/pmem_adsp";
 
     mRecordHeap = new PmemPool(pmem_region,
                                MemoryHeapBase::READ_ONLY | MemoryHeapBase::NO_CACHING,
