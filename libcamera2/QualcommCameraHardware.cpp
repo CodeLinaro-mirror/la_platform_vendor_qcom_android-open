@@ -3519,7 +3519,7 @@ bool QualcommCameraHardware::native_zoom_image(int fd, int srcOffset, int dstOff
     e->transp_mask = 0xffffffff;
     e->flags = 0;
     e->alpha = 0xff;
-    if (crop->in2_w != 0 || crop->in2_h != 0) {
+    if (crop->in2_w != 0 && crop->in2_h != 0) {
         e->src_rect.x = (crop->out2_w - crop->in2_w + 1) / 2 - 1;
         e->src_rect.y = (crop->out2_h - crop->in2_h + 1) / 2 - 1;
         e->src_rect.w = crop->in2_w;
@@ -3612,7 +3612,7 @@ void QualcommCameraHardware::receivePreviewFrame(struct msm_frame *frame)
         if(mOverlay != NULL) {
             mOverlayLock.lock();
             mOverlay->setFd(mPreviewHeap->mHeap->getHeapID());
-            if (crop->in2_w != 0 || crop->in2_h != 0) {
+            if (crop->in2_w != 0 && crop->in2_h != 0) {
                 zoomCropInfo.x = (crop->out2_w - crop->in2_w + 1) / 2 - 1;
                 zoomCropInfo.y = (crop->out2_h - crop->in2_h + 1) / 2 - 1;
                 zoomCropInfo.w = crop->in2_w;
@@ -3630,15 +3630,15 @@ void QualcommCameraHardware::receivePreviewFrame(struct msm_frame *frame)
             mOverlayLock.unlock();
         }
     } else {
-	    if (crop->in2_w != 0 || crop->in2_h != 0) {
-	        dstOffset = (dstOffset + 1) % NUM_MORE_BUFS;
-	        offset = kPreviewBufferCount + dstOffset;
-	        ssize_t dstOffset_addr = offset * mPreviewHeap->mAlignedBufferSize;
-	        if( !native_zoom_image(mPreviewHeap->mHeap->getHeapID(),
-			  offset_addr, dstOffset_addr, crop)) {
-		        LOGE(" Error while doing MDP zoom ");
+	if (crop->in2_w != 0 && crop->in2_h != 0) {
+	    dstOffset = (dstOffset + 1) % NUM_MORE_BUFS;
+	    offset = kPreviewBufferCount + dstOffset;
+	    ssize_t dstOffset_addr = offset * mPreviewHeap->mAlignedBufferSize;
+	    if( !native_zoom_image(mPreviewHeap->mHeap->getHeapID(),
+		offset_addr, dstOffset_addr, crop)) {
+	        LOGE(" Error while doing MDP zoom ");
                 offset = offset_addr / mPreviewHeap->mAlignedBufferSize;
-	        }
+	    }
         }
         if (mCurrentTarget == TARGET_MSM7627) {
             mLastQueuedFrame = (void *)mPreviewHeap->mBuffers[offset]->pointer();
