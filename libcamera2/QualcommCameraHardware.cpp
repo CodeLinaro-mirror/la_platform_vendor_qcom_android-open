@@ -163,6 +163,11 @@ union zoomimage
 #define DEFAULT_PREVIEW_WIDTH 800
 #define DEFAULT_PREVIEW_HEIGHT 480
 
+//Default FPS
+#define MINIMUM_FPS 5
+#define MAXIMUM_FPS 30
+#define DEFAULT_FPS MAXIMUM_FPS
+
 /*
  * Modifying preview size requires modification
  * in bitmasks for boardproperties
@@ -284,7 +289,7 @@ exif_tags_info_t exif_data[MAX_EXIF_TABLE_ENTRIES];
 static zoom_crop_info zoomCropInfo;
 static void *mLastQueuedFrame = NULL;
 #define RECORD_BUFFERS_7x30 8
-#define RECORD_BUFFERS_8x50 6
+#define RECORD_BUFFERS_8x50 8
 static int kRecordBufferCount;
 
 
@@ -632,6 +637,7 @@ static String8 focus_mode_values;
 static String8 iso_values;
 static String8 lensshade_values;
 static String8 picture_format_values;
+static String8 preview_frame_rate_values;
 
 static String8 create_sizes_str(const camera_size_type *sizes, int len) {
     String8 str;
@@ -657,6 +663,22 @@ static String8 create_values_str(const str_map *values, int len) {
     for (int i = 1; i < len; i++) {
         str.append(",");
         str.append(values[i].desc);
+    }
+    return str;
+}
+
+static String8 create_values_range_str(int min, int max){
+    String8 str;
+    char buffer[32];
+
+    if(min <= max){
+        snprintf(buffer, sizeof(buffer), "%d", min);
+        str.append(buffer);
+
+        for (int i = min + 1; i <= max; i++) {
+            snprintf(buffer, sizeof(buffer), ",%d", i);
+            str.append(buffer);
+        }
     }
     return str;
 }
@@ -854,6 +876,7 @@ QualcommCameraHardware::QualcommCameraHardware()
       mDataCallback(0),
       mDataCallbackTimestamp(0),
       mCallbackCookie(0),
+      mInitialized(false),
       mDebugFps(0)
 {
 
@@ -980,6 +1003,8 @@ void QualcommCameraHardware::initDefaultParameters()
             lensshade,sizeof(lensshade)/sizeof(str_map));
         picture_format_values = create_values_str(
             picture_formats, sizeof(picture_formats)/sizeof(str_map));
+        preview_frame_rate_values = create_values_range_str(
+            MINIMUM_FPS, MAXIMUM_FPS);
         parameter_string_initialized = true;
     }
 
@@ -987,7 +1012,18 @@ void QualcommCameraHardware::initDefaultParameters()
     mDimension.display_width = DEFAULT_PREVIEW_WIDTH;
     mDimension.display_height = DEFAULT_PREVIEW_HEIGHT;
 
-    mParameters.setPreviewFrameRate(15);
+    mParameters.setPreviewFrameRate(DEFAULT_FPS);
+    if((strcmp(mSensorInfo.name, "vx6953")) &&
+        (strcmp(mSensorInfo.name, "VX6953")) &&
+        (strcmp(sensorType->name, "2mp"))){
+        mParameters.set(
+            CameraParameters::KEY_SUPPORTED_PREVIEW_FRAME_RATES,
+            preview_frame_rate_values.string());
+    } else {
+        mParameters.set(
+            CameraParameters::KEY_SUPPORTED_PREVIEW_FRAME_RATES,
+            DEFAULT_FPS);
+    }
     mParameters.setPreviewFormat("yuv420sp"); // informative
 
     mParameters.setPictureSize(DEFAULT_PICTURE_WIDTH, DEFAULT_PICTURE_HEIGHT);
@@ -1079,6 +1115,8 @@ void QualcommCameraHardware::initDefaultParameters()
     Mutex::Autolock l(&mCamframeTimeoutLock);
     camframe_timeout_flag = FALSE;
     mPostViewHeap = NULL;
+
+    mInitialized = true;
 
     LOGV("initDefaultParameters X");
 }
@@ -2976,6 +3014,7 @@ status_t QualcommCameraHardware::setParameters(const CameraParameters& params)
     status_t rc, final_rc = NO_ERROR;
 
     if ((rc = setPreviewSize(params)))  final_rc = rc;
+    if ((rc = setPreviewFrameRate(params))) final_rc = rc;
     if ((rc = setPictureSize(params)))  final_rc = rc;
     if ((rc = setJpegQuality(params)))  final_rc = rc;
     if ((rc = setAntibanding(params)))  final_rc = rc;
@@ -3284,10 +3323,7 @@ bool QualcommCameraHardware::initRecord()
 
     mRecordFrameSize = (mDimension.video_width  * mDimension.video_height *3)/2;
 
-    if( mCurrentTarget == TARGET_QSD8250 )
-        pmem_region = "/dev/pmem_smipool";
-    else
-        pmem_region = "/dev/pmem_adsp";
+	pmem_region = "/dev/pmem_adsp";
 
     mRecordHeap = new PmemPool(pmem_region,
                                MemoryHeapBase::READ_ONLY | MemoryHeapBase::NO_CACHING,
@@ -3774,6 +3810,33 @@ status_t QualcommCameraHardware::setPreviewSize(const CameraParameters& params)
     }
     LOGE("Invalid preview size requested: %dx%d", width, height);
     return BAD_VALUE;
+}
+
+status_t QualcommCameraHardware::setPreviewFrameRate(const CameraParameters& params)
+{
+    if((!strcmp(mSensorInfo.name, "vx6953")) ||
+        (!strcmp(mSensorInfo.name, "VX6953")) ||
+        (!strcmp(sensorType->name, "2mp"))){
+        LOGI("set fps is not supported for this sensor");
+        return NO_ERROR;
+    }
+    uint16_t previousFps = (uint16_t)mParameters.getPreviewFrameRate();
+    uint16_t fps = (uint16_t)params.getPreviewFrameRate();
+    LOGV("requested preview frame rate  is %u", fps);
+
+    if(mInitialized && (fps == previousFps)){
+        LOGV("fps same as previous fps");
+        return NO_ERROR;
+    }
+
+    if(MINIMUM_FPS <= fps && fps <=MAXIMUM_FPS){
+        mParameters.setPreviewFrameRate(fps);
+        bool ret = native_set_parm(CAMERA_SET_PARM_FPS,
+                sizeof(fps), (void *)&fps);
+        return ret ? NO_ERROR : UNKNOWN_ERROR;
+    }
+    return BAD_VALUE;
+
 }
 
 status_t QualcommCameraHardware::setPictureSize(const CameraParameters& params)
