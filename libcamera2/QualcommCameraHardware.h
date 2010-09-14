@@ -359,6 +359,7 @@ private:
     bool mResetOverlayCrop;
     int mThumbnailWidth, mThumbnailHeight;
     status_t setVpeParameters();
+    status_t setDIS();
 };
 
 }; // namespace android
