@@ -341,6 +341,9 @@ private:
     int kPreviewBufferCountActual;
     int previewWidth, previewHeight;
     bool mSnapshotDone;
+    int videoWidth, videoHeight;
+
+    int mThumbnailWidth, mThumbnailHeight;
 };
 
 }; // namespace android

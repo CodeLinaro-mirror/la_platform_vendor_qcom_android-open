@@ -975,7 +975,9 @@ QualcommCameraHardware::QualcommCameraHardware()
       mCallbackCookie(0),
       mSnapshotDone(0),
       mInitialized(false),
-      mDebugFps(0)
+      mDebugFps(0),
+      mThumbnailWidth(0),
+      mThumbnailHeight(0)
 {
 
     // Start opening camera device in a separate thread/ Since this
@@ -2130,12 +2132,27 @@ bool QualcommCameraHardware::native_jpeg_encode(void)
     LOGV("width %d and height %d", width , height);
 
     if(width != 0 && height != 0){
-        thumbnailHeap = (uint8_t *)mThumbnailHeap->mHeap->base();
-        thumbfd =  mThumbnailHeap->mHeap->getHeapID();
+            thumbnailHeap = (uint8_t *)mRawHeap->mHeap->base();
+            thumbfd =  mRawHeap->mHeap->getHeapID();
     }else {
         thumbnailHeap = NULL;
         thumbfd = 0;
     }
+
+    // Pass the main image as thumbnail buffer, so that jpeg encoder will
+    // generate thumbnail based on main image.
+    // Set the input and output dimensions for thumbnail generation to main
+    // image dimensions and required thumbanail size repectively, for the
+    // encoder to do downscaling of the main image accordingly.
+    mCrop.in1_w  = mDimension.orig_picture_dx;
+    mCrop.in1_h  = mDimension.orig_picture_dy;
+    mCrop.out1_w = mThumbnailWidth;
+    mCrop.out1_h = mThumbnailHeight;
+    mDimension.thumbnail_width = mDimension.orig_picture_dx;
+    mDimension.thumbnail_height = mDimension.orig_picture_dy;
+    LOGV("mCrop.in1_w = %d, mCrop.in1_h = %d", mCrop.in1_w, mCrop.in1_h);
+    LOGV("mCrop.out1_w = %d, mCrop.out1_h = %d", mCrop.out1_w, mCrop.out1_h);
+    LOGV("mDimension.thumbnail_width = %d, mDimension.thumbnail_height = %d", mDimension.thumbnail_width, mDimension.thumbnail_height);
 
     if (!LINK_jpeg_encoder_encode(&mDimension,
                                   thumbnailHeap,
@@ -2147,6 +2164,7 @@ bool QualcommCameraHardware::native_jpeg_encode(void)
         LOGE("native_jpeg_encode: jpeg_encoder_encode failed.");
         return false;
     }
+
     return true;
 }
 
@@ -2455,29 +2473,29 @@ bool QualcommCameraHardware::initPreview()
         LOGE("initPreview X: could not initialize Camera preview heap.");
         return false;
     }
-    if( (mCurrentTarget == TARGET_MSM7630) || (mCurrentTarget == TARGET_MSM7627) ) {
+    if(mCurrentTarget == TARGET_MSM7627) {
         mPostViewHeap.clear();
-	if(mPostViewHeap == NULL) {
-        LOGV(" Allocating Postview heap ");
-        /* mPostViewHeap should be declared only for 7630 target */
-	    mPostViewHeap =
-		new PmemPool("/dev/pmem_adsp",
-			MemoryHeapBase::READ_ONLY | MemoryHeapBase::NO_CACHING,
-			mCameraControlFd,
-			MSM_PMEM_PREVIEW, //MSM_PMEM_OUTPUT2,
-			mPreviewFrameSize,
-			1,
-			mPreviewFrameSize,
+        if(mPostViewHeap == NULL) {
+            LOGV(" Allocating Postview heap ");
+            /* mPostViewHeap should be declared only for 7630 target */
+            mPostViewHeap =
+                new PmemPool("/dev/pmem_adsp",
+                        MemoryHeapBase::READ_ONLY | MemoryHeapBase::NO_CACHING,
+                        mCameraControlFd,
+                        MSM_PMEM_PREVIEW, //MSM_PMEM_OUTPUT2,
+                        mPreviewFrameSize,
+                        1,
+                        mPreviewFrameSize,
                         CbCrOffset,
                         0,
-			"postview");
+                        "postview");
 
-	    if (!mPostViewHeap->initialized()) {
-		mPostViewHeap.clear();
-		LOGE(" Failed to initialize Postview Heap");
-		return false;
-	    }
-	}
+            if (!mPostViewHeap->initialized()) {
+                mPostViewHeap.clear();
+                LOGE(" Failed to initialize Postview Heap");
+                return false;
+            }
+        }
     }
 
     if( ( mCurrentTarget == TARGET_MSM7630 ) || (mCurrentTarget == TARGET_QSD8250) ) {
@@ -2630,6 +2648,30 @@ bool QualcommCameraHardware::initRaw(bool initJpegHeap)
                 (THUMBNAIL_SMALL_HEIGHT * rawWidth)/ rawHeight;
     }
 
+    if(mCurrentTarget == TARGET_MSM7630) {
+        if(rawHeight < previewHeight) {
+            mDimension.ui_thumbnail_height = THUMBNAIL_SMALL_HEIGHT;
+            mDimension.ui_thumbnail_width =
+                    (THUMBNAIL_SMALL_HEIGHT * rawWidth)/ rawHeight;
+        }
+        /* store the thumbanil dimensions which are needed
+         * by the jpeg downscaler to generate thumbnails from
+         * main YUV image.
+         */
+        mThumbnailWidth = mDimension.ui_thumbnail_width;
+        mThumbnailHeight = mDimension.ui_thumbnail_height;
+        /* As thumbnail is generated from main YUV image,
+         * configure and use the VFE other output to get
+         * an image of preview dimensions for postView use.
+         * So, mThumbnailHeap will be used for postview rather than
+         * as thumbnail(Not changing the terminology to keep changes minimum).
+         */
+        if(rawHeight >= previewHeight) {
+            mDimension.ui_thumbnail_width = previewWidth;
+            mDimension.ui_thumbnail_height = previewHeight;
+        }
+    }
+
     LOGV("Thumbnail Size Width %d Height %d",
             mDimension.ui_thumbnail_width,
             mDimension.ui_thumbnail_height);
@@ -2722,7 +2764,6 @@ bool QualcommCameraHardware::initRaw(bool initJpegHeap)
         }
 
         // Thumbnails
-
         mThumbnailHeap =
             new PmemPool("/dev/pmem_adsp",
                          MemoryHeapBase::READ_ONLY | MemoryHeapBase::NO_CACHING,
@@ -2795,8 +2836,8 @@ void QualcommCameraHardware::release()
         stopPreviewInternal();
     }
 
-    if( (mCurrentTarget == TARGET_MSM7630) || (mCurrentTarget == TARGET_MSM7627) ) {
-    mPostViewHeap.clear();
+    if(mCurrentTarget == TARGET_MSM7627) {
+        mPostViewHeap.clear();
         mPostViewHeap = NULL;
     }
     LINK_jpeg_encoder_join();
@@ -3289,10 +3330,10 @@ status_t QualcommCameraHardware::takePicture()
         LOGV("takePicture: old snapshot thread completed.");
     }
 
-    if( (mCurrentTarget == TARGET_MSM7630) || (mCurrentTarget == TARGET_MSM7627) ) {
-    /* Store the last frame queued for preview. This
-     * shall be used as postview */
-    storePreviewFrameForPostview();
+    if(mCurrentTarget == TARGET_MSM7627) {
+        /* Store the last frame queued for preview. This
+         * shall be used as postview */
+        storePreviewFrameForPostview();
     }
 
     //mSnapshotFormat is protected by mSnapshotThreadWaitLock
@@ -3945,6 +3986,15 @@ void QualcommCameraHardware::notifyShutter(common_crop_t *crop, bool mPlayShutte
                 }
             }
         }
+        //We need to create overlay with dimensions that the VFE output
+        //is configured for post view.
+        if(mCurrentTarget == TARGET_MSM7630) {
+            size.width = mDimension.ui_thumbnail_width;
+            size.height = mDimension.ui_thumbnail_height;
+            //Make ThumbnailHeap as Displayheap for post view.
+            mDisplayHeap = mThumbnailHeap;
+        }
+
         /* Now, invoke Notify Callback to unregister preview buffer
          * and register postview buffer with surface flinger. Set ext2
          * as 0 to indicate not to play shutter sound.
@@ -4163,10 +4213,15 @@ void QualcommCameraHardware::receiveRawPicture()
             notifyShutter(&mCrop, FALSE);
             {
                 Mutex::Autolock l(&mRawPictureHeapLock);
-                if(mRawHeap != NULL)
-                    crop_yuv420(mCrop.out2_w, mCrop.out2_h, (mCrop.in2_w + jpegPadding), (mCrop.in2_h + jpegPadding),
+                if(mRawHeap != NULL){
+                  crop_yuv420(mCrop.out2_w, mCrop.out2_h, (mCrop.in2_w + jpegPadding), (mCrop.in2_h + jpegPadding),
                             (uint8_t *)mRawHeap->mHeap->base(), mRawHeap->mName);
-                if(mThumbnailHeap != NULL) {
+                }
+                if( (mThumbnailHeap != NULL) &&
+                    (mCurrentTarget != TARGET_MSM7630)) {
+                    //Don't crop the mThumbnailHeap for 7630. As this heap
+                    //is used for postview rather than for thumbnail. (thumbnail is generated from main image).
+                    //overlay's setCrop will take of cropping while displaying postview.
                     crop_yuv420(mCrop.out1_w, mCrop.out1_h, (mCrop.in1_w + jpegPadding), (mCrop.in1_h + jpegPadding),
                             (uint8_t *)mThumbnailHeap->mHeap->base(), mThumbnailHeap->mName);
                 }
@@ -4185,18 +4240,27 @@ void QualcommCameraHardware::receiveRawPicture()
             notifyShutter(&mCrop, FALSE);
         }
 
-	if( mUseOverlay && (mOverlay != NULL) ) {
-            mOverlay->setFd(mPostViewHeap->mHeap->getHeapID());
-	    if( zoomCropInfo.w !=0 && zoomCropInfo.h !=0) {
-		LOGD(" zoomCropInfo non-zero, setting crop ");
-		mOverlay->setCrop(zoomCropInfo.x, zoomCropInfo.y,
-			zoomCropInfo.w, zoomCropInfo.h);
-	    }
-	    LOGD(" Queueing Postview for display ");
-	    mOverlay->queueBuffer((void *)0);
-	}
-   if (mDataCallback && (mMsgEnabled & CAMERA_MSG_RAW_IMAGE))
-       mDataCallback(CAMERA_MSG_RAW_IMAGE, mDisplayHeap->mBuffers[0],
+        if( mUseOverlay && (mOverlay != NULL) ) {
+            mOverlay->setFd(mDisplayHeap->mHeap->getHeapID());
+            int cropX = 0;
+            int cropY = 0;
+            int cropW = 0;
+            int cropH = 0;
+            //Caculate the crop dimensions from mCrop.
+            //mCrop will have the crop dimensions for VFE's
+            //postview output.
+            if (mCrop.in1_w != 0 || mCrop.in1_h != 0) {
+                cropX = (mCrop.out1_w - mCrop.in1_w + 1) / 2 - 1;
+                cropY = (mCrop.out1_h - mCrop.in1_h + 1) / 2 - 1;
+                cropW = mCrop.in1_w;
+                cropH = mCrop.in1_h;
+                mOverlay->setCrop(cropX, cropY, cropW, cropH);
+            }
+            LOGV(" Queueing Postview for display ");
+            mOverlay->queueBuffer((void *)0);
+        }
+        if (mDataCallback && (mMsgEnabled & CAMERA_MSG_RAW_IMAGE))
+            mDataCallback(CAMERA_MSG_RAW_IMAGE, mDisplayHeap->mBuffers[0],
                             mCallbackCookie);
     }
     else LOGV("Raw-picture callback was canceled--skipping.");
