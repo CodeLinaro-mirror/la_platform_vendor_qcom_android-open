@@ -2130,39 +2130,74 @@ bool QualcommCameraHardware::native_jpeg_encode(void)
 
     LOGV("width %d and height %d", width , height);
 
-    if(width != 0 && height != 0){
+    if(width != 0 && height != 0) {
+        if((mCurrentTarget == TARGET_MSM7630) ||
+           (mCurrentTarget == TARGET_MSM7627)) {
             thumbnailHeap = (uint8_t *)mRawHeap->mHeap->base();
             thumbfd =  mRawHeap->mHeap->getHeapID();
-    }else {
+        } else {
+             thumbnailHeap = (uint8_t *)mThumbnailHeap->mHeap->base();
+             thumbfd = mThumbnailHeap->mHeap->getHeapID();
+        }
+    } else {
         thumbnailHeap = NULL;
         thumbfd = 0;
     }
 
-    // Pass the main image as thumbnail buffer, so that jpeg encoder will
-    // generate thumbnail based on main image.
-    // Set the input and output dimensions for thumbnail generation to main
-    // image dimensions and required thumbanail size repectively, for the
-    // encoder to do downscaling of the main image accordingly.
-    mCrop.in1_w  = mDimension.orig_picture_dx;
-    mCrop.in1_h  = mDimension.orig_picture_dy;
-    mCrop.out1_w = mThumbnailWidth;
-    mCrop.out1_h = mThumbnailHeight;
-    mDimension.thumbnail_width = mDimension.orig_picture_dx;
-    mDimension.thumbnail_height = mDimension.orig_picture_dy;
-    LOGV("mCrop.in1_w = %d, mCrop.in1_h = %d", mCrop.in1_w, mCrop.in1_h);
-    LOGV("mCrop.out1_w = %d, mCrop.out1_h = %d", mCrop.out1_w, mCrop.out1_h);
-    LOGV("mDimension.thumbnail_width = %d, mDimension.thumbnail_height = %d", mDimension.thumbnail_width, mDimension.thumbnail_height);
+    if( (mCurrentTarget == TARGET_MSM7630) ||
+        (mCurrentTarget == TARGET_MSM7627) ) {
+        // Pass the main image as thumbnail buffer, so that jpeg encoder will
+        // generate thumbnail based on main image.
+        // Set the input and output dimensions for thumbnail generation to main
+        // image dimensions and required thumbanail size repectively, for the
+        // encoder to do downscaling of the main image accordingly.
+        mCrop.in1_w = mDimension.orig_picture_dx;
+        mCrop.in1_h = mDimension.orig_picture_dy;
+        /* For Adreno format on targets that don't use VFE other output
+        * for postView, thumbnail_width and thumbnail_height has the
+        * actual thumbnail dimensions.
+        */
+        mCrop.out1_w = mDimension.thumbnail_width;
+        mCrop.out1_h = mDimension.thumbnail_height;
+        /* For targets, that uses VFE other output for postview,
+        * thumbnail_width and thumbnail_height has values based on postView
+        * dimensions(mostly previewWidth X previewHeight), but not based on
+        * required thumbnail dimensions. So, while downscaling, we need to
+        * pass the actual thumbnail dimensions, not the postview dimensions.
+        * mThumbnailWidth/Height has the required thumbnail dimensions, so
+        * use them here.
+        */
+        mCrop.out1_w = mThumbnailWidth;
+        mCrop.out1_h = mThumbnailHeight;
+        mDimension.thumbnail_width = mDimension.orig_picture_dx;
+        mDimension.thumbnail_height = mDimension.orig_picture_dy;
+        LOGV("mCrop.in1_w = %d, mCrop.in1_h = %d", mCrop.in1_w, mCrop.in1_h);
+        LOGV("mCrop.out1_w = %d, mCrop.out1_h = %d", mCrop.out1_w, mCrop.out1_h);
+        LOGV("mDimension.thumbnail_width = %d, mDimension.thumbnail_height = %d", mDimension.thumbnail_width, mDimension.thumbnail_height);
+        int CbCrOffset = -1;
 
-    if (!LINK_jpeg_encoder_encode(&mDimension,
-                                  thumbnailHeap,
-                                  thumbfd,
-                                  (uint8_t *)mRawHeap->mHeap->base(),
-                                  mRawHeap->mHeap->getHeapID(),
-                                  &mCrop, exif_data, exif_table_numEntries,
-                                  jpegPadding/2)) {
-        LOGE("native_jpeg_encode: jpeg_encoder_encode failed.");
-        return false;
-    }
+        if (!LINK_jpeg_encoder_encode(&mDimension,
+                                      thumbnailHeap,
+                                      thumbfd,
+                                      (uint8_t *)mRawHeap->mHeap->base(),
+                                      mRawHeap->mHeap->getHeapID(),
+                                      &mCrop, exif_data, exif_table_numEntries,
+                                      jpegPadding/2)) {
+            LOGE("native_jpeg_encode: jpeg_encoder_encode failed.");
+            return false;
+        }
+        } else {
+            if (!LINK_jpeg_encoder_encode(&mDimension,
+                                          thumbnailHeap,
+                                          thumbfd,
+                                          (uint8_t *)mRawHeap->mHeap->base(),
+                                          mRawHeap->mHeap->getHeapID(),
+                                          &mCrop, exif_data, exif_table_numEntries,
+                                          jpegPadding/2)) {
+                LOGE("native_jpeg_encode: jpeg_encoder_encode failed.");
+                return false;
+            }
+        }
 
     return true;
 }
