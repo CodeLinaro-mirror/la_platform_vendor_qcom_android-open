@@ -2438,6 +2438,16 @@ void QualcommCameraHardware::runFrameThread(void *data)
     {
         LINK_cam_frame(data);
     }
+    //wait for any preview callbacks in progress
+    //before cleaning up the resources to
+    //avoid any undefined bufer references.
+    mPreviewCallbackWaitLock.lock();
+    while(mInPreviewCallback) {
+        LOGI("runFrameThread: waiting for the preview callback to finish");
+        mPreviewCallbackWait.wait(mPreviewCallbackWaitLock);
+        LOGI("runFrameThread: preview call back is done");
+    }
+    mPreviewCallbackWaitLock.unlock();
 
     mPreviewHeap.clear();
     if(( mCurrentTarget == TARGET_MSM7630 ) || (mCurrentTarget == TARGET_QSD8250) || (mCurrentTarget == TARGET_MSM8660))
@@ -4036,12 +4046,6 @@ void QualcommCameraHardware::receivePreviewFrame(struct msm_frame *frame)
     void *rdata = mCallbackCookie;
     mCallbackLock.unlock();
 
-    // Find the offset within the heap of the current buffer.
-    ssize_t offset_addr =
-        (ssize_t)frame->buffer - (ssize_t)mPreviewHeap->mHeap->base();
-    ssize_t offset = offset_addr / mPreviewHeap->mAlignedBufferSize;
-
-    common_crop_t *crop = (common_crop_t *) (frame->cropinfo);
 #ifdef DUMP_PREVIEW_FRAMES
     static int frameCnt = 0;
     int written;
@@ -4065,7 +4069,17 @@ void QualcommCameraHardware::receivePreviewFrame(struct msm_frame *frame)
           }
           frameCnt++;
 #endif
+
+    mPreviewCallbackWaitLock.lock();
     mInPreviewCallback = true;
+    mPreviewCallbackWaitLock.unlock();
+
+    // Find the offset within the heap of the current buffer.
+    ssize_t offset_addr =
+        (ssize_t)frame->buffer - (ssize_t)mPreviewHeap->mHeap->base();
+    ssize_t offset = offset_addr / mPreviewHeap->mAlignedBufferSize;
+
+    common_crop_t *crop = (common_crop_t *) (frame->cropinfo);
     if(mUseOverlay) {
         if(mOverlay != NULL) {
             mOverlayLock.lock();
@@ -4140,7 +4154,11 @@ void QualcommCameraHardware::receivePreviewFrame(struct msm_frame *frame)
             mReleasedRecordingFrame = false;
         }
     }
+
+    mPreviewCallbackWaitLock.lock();
     mInPreviewCallback = false;
+    mPreviewCallbackWait.signal();
+    mPreviewCallbackWaitLock.unlock();
 
 //    LOGV("receivePreviewFrame X");
 }

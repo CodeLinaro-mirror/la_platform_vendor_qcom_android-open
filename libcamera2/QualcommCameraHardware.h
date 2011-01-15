@@ -343,6 +343,8 @@ private:
     struct msm_frame *recordframes;
     bool *record_buffers_tracking_flag;
     bool mInPreviewCallback;
+    Mutex mPreviewCallbackWaitLock;
+    Condition mPreviewCallbackWait;
     bool mUseOverlay;
     sp<Overlay>  mOverlay;
 
