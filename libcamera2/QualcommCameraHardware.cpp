@@ -308,6 +308,8 @@ static void *mLastQueuedFrame = NULL;
 #define RECORD_BUFFERS_8x50 8
 static int kRecordBufferCount;
 
+static bool mVpeEnabled;
+
 namespace android {
 
 static const int PICTURE_FORMAT_JPEG = 1;
@@ -976,7 +978,10 @@ QualcommCameraHardware::QualcommCameraHardware()
       mInitialized(false),
       mDebugFps(0),
       mThumbnailWidth(0),
-      mThumbnailHeight(0)
+      mThumbnailHeight(0),
+      mCbCrOffsetPreview(0),
+      mCbCrOffsetRecord(0),
+      mRecordBufferSize(0)
 {
 
     // Start opening camera device in a separate thread/ Since this
@@ -2298,18 +2303,25 @@ void QualcommCameraHardware::runFrameThread(void *data)
     {
         LINK_cam_frame(data);
     }
+    {
+        /* In case of ESD, don't clear the preview and record buffers.
+         * The solution in this scenario expects that the same preview
+         * and record buffers to be available when the VFE resets/recovers.
+         */
+        Mutex::Autolock l(&mCamframeTimeoutLock);
+        if(!camframe_timeout_flag) {
+            mPreviewHeap.clear();
+            if(( mCurrentTarget == TARGET_MSM7630 ) || (mCurrentTarget == TARGET_QSD8250))
+                mRecordHeap.clear();
 
-    mPreviewHeap.clear();
-    if(( mCurrentTarget == TARGET_MSM7630 ) || (mCurrentTarget == TARGET_QSD8250))
-        mRecordHeap.clear();
-
-#if DLOPEN_LIBMMCAMERA
-    if (libhandle) {
-        ::dlclose(libhandle);
-        LOGV("FRAME: dlclose(libqcamera)");
+    #if DLOPEN_LIBMMCAMERA
+        if (libhandle) {
+            ::dlclose(libhandle);
+            LOGV("FRAME: dlclose(libqcamera)");
+        }
+    #endif
+        }
     }
-#endif
-
     mFrameThreadWaitLock.lock();
     mFrameThreadRunning = false;
     mFrameThreadWait.signal();
@@ -2492,7 +2504,8 @@ bool QualcommCameraHardware::initPreview()
 
     int cnt = 0;
     mPreviewFrameSize = previewWidth * previewHeight * 3/2;
-    int CbCrOffset = PAD_TO_WORD(previewWidth * previewHeight);
+    mCbCrOffsetPreview = PAD_TO_WORD(previewWidth * previewHeight);
+
     dstOffset = 0;
     mPreviewHeap = new PmemPool("/dev/pmem_adsp",
                                 MemoryHeapBase::READ_ONLY | MemoryHeapBase::NO_CACHING,
@@ -2501,7 +2514,7 @@ bool QualcommCameraHardware::initPreview()
                                 mPreviewFrameSize,
                                 kPreviewBufferCountActual,
                                 mPreviewFrameSize,
-                                CbCrOffset,
+                                mCbCrOffsetPreview,
                                 0,
                                 "preview");
 
@@ -2529,7 +2542,7 @@ bool QualcommCameraHardware::initPreview()
             frames[cnt].buffer =
                 (uint32_t)mPreviewHeap->mHeap->base() + mPreviewHeap->mAlignedBufferSize * cnt;
             frames[cnt].y_off = 0;
-            frames[cnt].cbcr_off = CbCrOffset;
+            frames[cnt].cbcr_off = mCbCrOffsetPreview;
             frames[cnt].path = OUTPUT_TYPE_P; // MSM_FRAME_ENC;
         }
 
@@ -3743,16 +3756,19 @@ bool QualcommCameraHardware::initRecord()
     mRecordFrameSize = (mDimension.video_width  * mDimension.video_height *3)/2;
 
     pmem_region = "/dev/pmem_adsp";
+    mCbCrOffsetRecord = PAD_TO_WORD(mDimension.video_width  * mDimension.video_height);
+    mRecordBufferSize = (mDimension.video_width  * mDimension.video_height *3)/2;
+    LOGV("initRecord: mDimension.video_width = %d mDimension.video_height = %d",
+             mDimension.video_width, mDimension.video_height);
 
-    int CbCrOffset = PAD_TO_WORD(mDimension.video_width  * mDimension.video_height);
     mRecordHeap = new PmemPool(pmem_region,
                                MemoryHeapBase::READ_ONLY | MemoryHeapBase::NO_CACHING,
                                 mCameraControlFd,
                                 MSM_PMEM_VIDEO,
-                                mRecordFrameSize,
+                                mRecordBufferSize,
                                 kRecordBufferCount,
                                 mRecordFrameSize,
-                                CbCrOffset,
+                                mCbCrOffsetRecord,
                                 0,
                                 "record");
 
@@ -3766,7 +3782,7 @@ bool QualcommCameraHardware::initRecord()
         recordframes[cnt].buffer =
             (uint32_t)mRecordHeap->mHeap->base() + mRecordHeap->mAlignedBufferSize * cnt;
         recordframes[cnt].y_off = 0;
-        recordframes[cnt].cbcr_off = mDimension.video_width  * mDimension.video_height;
+        recordframes[cnt].cbcr_off = mCbCrOffsetRecord;
         recordframes[cnt].path = OUTPUT_TYPE_V;
         record_buffers_tracking_flag[cnt] = false;
         LOGV ("initRecord :  record heap , video buffers  buffer=%lu fd=%d y_off=%d cbcr_off=%d \n",
@@ -3832,7 +3848,7 @@ status_t QualcommCameraHardware::startRecording()
             pthread_attr_t attr;
             pthread_attr_init(&attr);
             pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-            mVideoThreadRunning = pthread_create(&mVideoThread,
+            mVideoThreadRunning = !pthread_create(&mVideoThread,
                                               &attr,
                                               video_thread,
                                               NULL);
@@ -3905,8 +3921,10 @@ void QualcommCameraHardware::releaseRecordingFrame(
             mFrameThreadWaitLock.lock();
             if(mFrameThreadRunning ) {
                 //Reset the track flag for this frame buffer
-                record_buffers_tracking_flag[cnt] = false;
-                LINK_camframe_free_video(releaseframe);
+                if(record_buffers_tracking_flag[cnt] == true) {
+                    record_buffers_tracking_flag[cnt] = false;
+                    LINK_camframe_free_video(releaseframe);
+                }
             }
 
             mFrameThreadWaitLock.unlock();
@@ -5416,16 +5434,190 @@ void QualcommCameraHardware::receive_camframe_error_timeout(void) {
     LOGI("receive_camframe_error_timeout: X");
 }
 
+void *service_thread(void *user)
+{
+    LOGI("service_thread E");
+    sp<QualcommCameraHardware> obj = QualcommCameraHardware::getInstance();
+    if (obj != 0)
+        obj->runServiceThread(user);
+    else LOGW("not starting service thread: the object went away!");
+    LOGW("service_thread X");
+    return NULL;
+}
+
+void QualcommCameraHardware::receive_camframe_error_esd(void) {
+    LOGI("receive_camframe_error_esd: E");
+    Mutex::Autolock l(&mCamframeTimeoutLock);
+    if(camframe_timeout_flag == TRUE){
+        LOGE("Previous event is under progress..");
+        return;
+    }
+    camframe_timeout_flag = TRUE;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    pthread_t thr;
+    pthread_create(&thr,
+                   &attr,
+                   service_thread,
+                   NULL);
+}
+
+/* the main purpose of this thread is to assist VFE and mm-camera
+ * in resuming the functionlity after an esd.
+ * When ESD happens, VFE will be reset, and notified to HAL with
+ * error callback. HAL will be doing the following actions to get
+ * back to normal situation.
+ * stopRecording(); //if required.
+ * stopPreview();
+ * terminate frame thread
+ * unregister preview and record buffers
+ * register preview and record buffers
+ * start frame thread
+ * start preview
+ * start recording //if required.
+ */
+void QualcommCameraHardware::runServiceThread(void *data)
+{
+    LOGV("runServiceThread E");
+    bool restartRecording = false;
+    mVideoThreadWaitLock.lock();
+    LOGV("mVideoThreadRunning = %d", mVideoThreadRunning);
+    if(mVideoThreadRunning) {
+        mVideoThreadWaitLock.unlock();
+        //issue stop recording
+        stopRecording();
+        restartRecording = true;
+    }else {
+        mVideoThreadWaitLock.unlock();
+    }
+
+    //issue stop preview
+    if (( mCurrentTarget != TARGET_MSM7630 ) &&
+        (mCurrentTarget != TARGET_QSD8250))
+        mCameraRunning = !native_stop_preview(mCameraControlFd);
+    else
+        mCameraRunning = !native_stop_video(mCameraControlFd);
+
+    //terminate the frame thread
+    LINK_camframe_terminate();
+
+    //unregister preview buffers. we are not deallocating here.
+    for (int cnt = 0; cnt < kPreviewBufferCount; ++cnt) {
+        register_buf(mCameraControlFd,
+                     mPreviewFrameSize,
+                     mPreviewFrameSize,
+                     mCbCrOffsetPreview,
+                     0,
+                     mPreviewHeap->mHeap->getHeapID(),
+                     mPreviewHeap->mAlignedBufferSize * cnt,
+                     (uint8_t *)mPreviewHeap->mHeap->base() + mPreviewHeap->mAlignedBufferSize * cnt,
+                     MSM_PMEM_PREVIEW,
+                     false,
+                     false );
+    }
+
+    if( ( mCurrentTarget == TARGET_MSM7630 ) || (mCurrentTarget == TARGET_QSD8250) ) {
+        //unregister record buffers. we are not deallocating here.
+        for (int cnt = 0; cnt < kRecordBufferCount; ++cnt) {
+            register_buf(mCameraControlFd,
+                     mRecordBufferSize,
+                     mRecordFrameSize,
+                     mCbCrOffsetRecord,
+                     0,
+                     mRecordHeap->mHeap->getHeapID(),
+                     mRecordHeap->mAlignedBufferSize * cnt,
+                     (uint8_t *)mRecordHeap->mHeap->base() + mRecordHeap->mAlignedBufferSize * cnt,
+                     MSM_PMEM_VIDEO,
+                     false,
+                     false);
+        }
+    }
+
+    //register preview buffers
+    for (int cnt = 0; cnt < kPreviewBufferCount; ++cnt) {
+        register_buf(mCameraControlFd,
+                     mPreviewFrameSize,
+                     mPreviewFrameSize,
+                     mCbCrOffsetPreview,
+                     0,
+                     mPreviewHeap->mHeap->getHeapID(),
+                     mPreviewHeap->mAlignedBufferSize * cnt,
+                     (uint8_t *)mPreviewHeap->mHeap->base() + mPreviewHeap->mAlignedBufferSize * cnt,
+                     MSM_PMEM_PREVIEW,
+                     (cnt < (kPreviewBufferCount-1)));
+    }
+
+    if( ( mCurrentTarget == TARGET_MSM7630 ) || (mCurrentTarget == TARGET_QSD8250) ) {
+        //register record buffers
+        for (int cnt = 0; cnt < kRecordBufferCount; ++cnt) {
+            int active = 1;
+            int pmem_type = MSM_PMEM_VIDEO;
+            active = (cnt<ACTIVE_VIDEO_BUFFERS);
+            if( (mVpeEnabled) && (cnt == kRecordBufferCount-1)) {
+                active = 1;
+                pmem_type = 16;//MSM_PMEM_VIDEO_VPE;
+            }
+            register_buf(mCameraControlFd,
+                     mRecordBufferSize,
+                     mRecordFrameSize,
+                     mCbCrOffsetRecord,
+                     0,
+                     mRecordHeap->mHeap->getHeapID(),
+                     mRecordHeap->mAlignedBufferSize * cnt,
+                     (uint8_t *)mRecordHeap->mHeap->base() + mRecordHeap->mAlignedBufferSize * cnt,
+                     pmem_type,
+                     active);
+        }
+    }
+
+    if( ( mCurrentTarget == TARGET_MSM7630 ) || (mCurrentTarget == TARGET_QSD8250) ) {
+        /* reset all the video buffer queues */
+        LINK_cam_frame_flush_free_video();
+        if(mVpeEnabled) {
+            for(int i=ACTIVE_VIDEO_BUFFERS+1;i <kRecordBufferCount-1; i++)
+                LINK_camframe_free_video(&recordframes[i]);
+        } else {
+            for(int i=ACTIVE_VIDEO_BUFFERS+1;i <kRecordBufferCount; i++)
+                LINK_camframe_free_video(&recordframes[i]);
+        }
+    }
+
+    //create frame thread again
+    mFrameThreadWaitLock.lock();
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    mFrameThreadRunning = !pthread_create(&mFrameThread,
+                                          &attr,
+                                          frame_thread,
+                                          (void*)&(frame_parms));
+    mFrameThreadWaitLock.unlock();
+
+        //issue start preview
+        if(( mCurrentTarget != TARGET_MSM7630 ) &&
+           (mCurrentTarget != TARGET_QSD8250))
+            mCameraRunning = native_start_preview(mCameraControlFd);
+        else
+            mCameraRunning = native_start_video(mCameraControlFd);
+        //issue start recording
+        if(restartRecording == true)
+            startRecording();
+
+    /* set the flag for next time solution */
+    Mutex::Autolock l(&mCamframeTimeoutLock);
+    camframe_timeout_flag = FALSE;
+
+   LOGI("receive_camframe_error_esd: X");
+}
+
 static void receive_camframe_error_callback(camera_error_type err) {
     sp<QualcommCameraHardware> obj = QualcommCameraHardware::getInstance();
     if (obj != 0) {
-        if ((err == CAMERA_ERROR_TIMEOUT) ||
-            (err == CAMERA_ERROR_ESD)) {
-            /* Handling different error types is dependent on the requirement.
-             * Do the same action by default
-             */
+        if (err == CAMERA_ERROR_TIMEOUT)
             obj->receive_camframe_error_timeout();
-        }
+        else if (err == CAMERA_ERROR_ESD)
+            obj->receive_camframe_error_esd();
     }
 }
 
