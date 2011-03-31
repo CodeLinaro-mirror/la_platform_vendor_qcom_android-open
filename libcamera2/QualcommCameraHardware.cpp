@@ -308,7 +308,6 @@ static void *mLastQueuedFrame = NULL;
 #define RECORD_BUFFERS_8x50 8
 static int kRecordBufferCount;
 
-
 namespace android {
 
 static const int PICTURE_FORMAT_JPEG = 1;
@@ -1850,11 +1849,13 @@ static bool native_start_video(int camfd)
     ctrlCmd.value = NULL;
     ctrlCmd.resp_fd = camfd;
 
+    LOGI("%s : E", __FUNCTION__);
     if ((ret = ioctl(camfd, MSM_CAM_IOCTL_CTRL_COMMAND, &ctrlCmd)) < 0) {
         LOGE("native_start_video: ioctl failed. ioctl return value is %d \n",
         ret);
         return false;
     }
+    LOGI("%s : X", __FUNCTION__);
 
   /* TODO: Check status of postprocessing if there is any,
    *       PP status should be in  ctrlCmd */
@@ -1878,11 +1879,13 @@ static bool native_stop_video(int camfd)
     ctrlCmd.value = NULL;
     ctrlCmd.resp_fd = camfd;
 
+    LOGI("%s: E", __FUNCTION__);
     if ((ret = ioctl(camfd, MSM_CAM_IOCTL_CTRL_COMMAND, &ctrlCmd)) < 0) {
         LOGE("native_stop_video: ioctl failed. ioctl return value is %d \n",
         ret);
         return false;
     }
+    LOGI("%s: X", __FUNCTION__);
 
     return true;
 }
@@ -2678,8 +2681,9 @@ bool QualcommCameraHardware::initRaw(bool initJpegHeap)
          * as thumbnail(Not changing the terminology to keep changes minimum).
          */
         if(rawHeight >= previewHeight) {
-            mDimension.ui_thumbnail_width = previewWidth;
             mDimension.ui_thumbnail_height = previewHeight;
+            mDimension.ui_thumbnail_width =
+                        (previewHeight * rawWidth) / rawHeight;
         }
     }
 
@@ -2687,10 +2691,6 @@ bool QualcommCameraHardware::initRaw(bool initJpegHeap)
             mDimension.ui_thumbnail_width,
             mDimension.ui_thumbnail_height);
 
-    thumbnailBufferSize = mDimension.ui_thumbnail_width *
-                          mDimension.ui_thumbnail_height * 3 / 2;
-    int CbCrOffsetThumb = PAD_TO_WORD(mDimension.ui_thumbnail_width *
-                          mDimension.ui_thumbnail_height);
     // mDimension will be filled with thumbnail_width, thumbnail_height,
     // orig_picture_dx, and orig_picture_dy after this function call. We need to
     // keep it for jpeg_encoder_encode.
@@ -2700,6 +2700,10 @@ bool QualcommCameraHardware::initRaw(bool initJpegHeap)
         LOGE("initRaw X: failed to set dimension");
         return false;
     }
+    thumbnailBufferSize = mDimension.ui_thumbnail_width *
+                          mDimension.ui_thumbnail_height * 3 / 2;
+    int CbCrOffsetThumb = PAD_TO_WORD(mDimension.ui_thumbnail_width *
+                          mDimension.ui_thumbnail_height);
 
     if (mJpegHeap != NULL) {
         LOGV("initRaw: clearing old mJpegHeap.");
