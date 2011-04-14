@@ -101,7 +101,6 @@ public:
     void receiveJpegPictureFragment(uint8_t *buf, uint32_t size);
     void notifyShutter(common_crop_t *crop, bool mPlayShutterSoundOnly);
     void receive_camframe_error_timeout();
-    void receive_camframe_error_esd();
 
 private:
     QualcommCameraHardware();
@@ -208,8 +207,6 @@ private:
     Condition mFrameThreadWait;
     friend void *frame_thread(void *user);
     void runFrameThread(void *data);
-    friend void *service_thread(void *user);
-    void runServiceThread(void *data);
 
     //720p recording video thread
     bool mVideoThreadExit;
@@ -345,11 +342,6 @@ private:
     int videoWidth, videoHeight;
 
     int mThumbnailWidth, mThumbnailHeight;
-    int mCbCrOffsetPreview;
-    int mCbCrOffsetRecord;
-    int mRecordBufferSize;
-    status_t setVpeParameters();
-    status_t setDIS();
 };
 
 }; // namespace android
