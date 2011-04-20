@@ -45,6 +45,7 @@ public:
     virtual void render(
             const void *data, size_t size, void *platformPrivate);
     bool InitOverlayRenderer();
+    void setShowNoUI(bool showNoUI);
 
 private:
     sp<ISurface> mISurface;
@@ -54,6 +55,7 @@ private:
     size_t mRotation;
     size_t mFrameSize;
     sp<MemoryHeapPmem> mMemoryHeap;
+    bool mShowNoUI;
 
     //Statistics profiling
     bool mStatistics;

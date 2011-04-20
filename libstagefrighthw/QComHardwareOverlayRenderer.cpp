@@ -79,6 +79,7 @@ QComHardwareOverlayRenderer::QComHardwareOverlayRenderer(
       mDecodedHeight(decodedHeight),
       mRotation(rotation),
       mFrameSize((mDecodedWidth * mDecodedHeight * 3) / 2),
+      mShowNoUI(false),
       mStatistics(false),
       mLastFrame(0),
       mFpsSum(0),
@@ -162,8 +163,12 @@ QComHardwareOverlayRenderer::~QComHardwareOverlayRenderer() {
     if (mStatistics) AverageFPSPrint();
 
     if(mOverlay != NULL)
-        mOverlay->destroy();
+        mOverlay->destroy(mShowNoUI ? 1 : 0);
     mMemoryHeap.clear();
+}
+
+void QComHardwareOverlayRenderer::setShowNoUI(bool showNoUI) {
+    mShowNoUI = showNoUI;
 }
 
 void QComHardwareOverlayRenderer::render(
