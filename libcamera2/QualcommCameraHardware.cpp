@@ -3252,7 +3252,8 @@ bool QualcommCameraHardware::initRaw(bool initJpegHeap)
      * which won't use optimalPreviewSize based on picture size.
     */
     if((mPictureHeight >= previewHeight) &&
-       (mCurrentTarget != TARGET_MSM7627)) {
+       (mCurrentTarget != TARGET_MSM7627) &&
+        !mIs3DModeOn) {
         mPostviewHeight = previewHeight;
         mPostviewWidth = (previewHeight * mPictureWidth) / mPictureHeight;
     }else if(mPictureHeight < mThumbnailHeight){
