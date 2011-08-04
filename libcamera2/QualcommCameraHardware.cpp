@@ -1235,10 +1235,14 @@ void QualcommCameraHardware::initDefaultParameters()
     mParameters.set(CameraParameters::KEY_SUPPORTED_WHITE_BALANCE,
                     whitebalance_values);
     if((strcmp(mSensorInfo.name, "vx6953")) &&
-        (strcmp(mSensorInfo.name, "VX6953")))
-
-       mParameters.set(CameraParameters::KEY_SUPPORTED_FOCUS_MODES,
-                    focus_mode_values);
+        (strcmp(mSensorInfo.name, "VX6953"))){
+       if(sensorType->hasAutoFocusSupport)
+           mParameters.set(CameraParameters::KEY_SUPPORTED_FOCUS_MODES,
+                       focus_mode_values);
+       else
+           mParameters.set(CameraParameters::KEY_SUPPORTED_FOCUS_MODES,
+                       CameraParameters::FOCUS_MODE_INFINITY);
+    }
     else
        mParameters.set(CameraParameters::KEY_SUPPORTED_FOCUS_MODES,
                    CameraParameters::FOCUS_MODE_INFINITY);
