@@ -2896,8 +2896,19 @@ bool QualcommCameraHardware::initPreview()
     LOGV("mDimension.display_chroma_height = %d", mDimension.display_chroma_height);
 
     dstOffset = 0;
+    //set DIS value to get the updated video width and height to calculate
+    //the required record buffer size
+    if(mIs3DModeOn != true) {
+        if(mVpeEnabled) {
+            bool status = setDIS();
+            if(status) {
+                LOGE("Failed to set DIS");
+                return false;
+            }
+        }
+    }
   //Pass the original video width and height and get the required width
-    //and height for record buffer allocation
+  //and height for record buffer allocation
     mDimension.orig_video_width = videoWidth;
     mDimension.orig_video_height = videoHeight;
     if(mZslEnable){
@@ -2932,16 +2943,6 @@ bool QualcommCameraHardware::initPreview()
             mPreviewHeap.clear();
             LOGE("initPreview X: could not initialize Camera preview heap.");
             return false;
-        }
-
-        //set DIS value to get the updated video width and height to calculate
-        //the required record buffer size
-        if(mVpeEnabled) {
-            bool status = setDIS();
-            if(status) {
-                LOGE("Failed to set DIS");
-                return false;
-            }
         }
     }
 
