@@ -83,6 +83,7 @@ extern "C" {
 #define ACTIVE_PREVIEW_BUFFERS 3
 #define ACTIVE_ZSL_BUFFERS 3
 #define APP_ORIENTATION 90
+#define HDR_HAL_FRAME 2
 
 #if DLOPEN_LIBMMCAMERA
 #include <dlfcn.h>
@@ -683,6 +684,11 @@ static const str_map mce[] = {
     { CameraParameters::MCE_DISABLE, FALSE }
 };
 
+static const str_map hdr[] = {
+    { CameraParameters::HDR_ENABLE, TRUE },
+    { CameraParameters::HDR_DISABLE, FALSE }
+};
+
 static const str_map histogram[] = {
     { CameraParameters::HISTOGRAM_ENABLE, TRUE },
     { CameraParameters::HISTOGRAM_DISABLE, FALSE }
@@ -768,6 +774,7 @@ static String8 focus_mode_values;
 static String8 iso_values;
 static String8 lensshade_values;
 static String8 mce_values;
+static String8 hdr_values;
 static String8 histogram_values;
 static String8 skinToneEnhancement_values;
 static String8 touchafaec_values;
@@ -1199,11 +1206,14 @@ QualcommCameraHardware::QualcommCameraHardware()
       mPostviewHeight(0),
       mZslEnable(0),
       mZslFlashEnable(false),
+      mZslPanorama(false),
       mSnapshotCancel(false),
       mHFRMode(false),
       mActualPictWidth(0),
       mActualPictHeight(0),
-      mDenoiseValue(0)
+      mDenoiseValue(0),
+      mHdrMode(false ),
+      mExpBracketMode(false)
 {
     LOGI("QualcommCameraHardware constructor E");
     mMMCameraDLRef = MMCameraDL::getInstance();
@@ -1420,6 +1430,9 @@ void QualcommCameraHardware::initDefaultParameters()
             mce,sizeof(mce)/sizeof(str_map));
         hfr_values = create_values_str(
             hfr,sizeof(hfr)/sizeof(str_map));
+        if(mCurrentTarget == TARGET_MSM8660)
+            hdr_values = create_values_str(
+                hdr,sizeof(hdr)/sizeof(str_map));
         //Currently Enabling Histogram for 8x60
         if(mCurrentTarget == TARGET_MSM8660) {
             histogram_values = create_values_str(
@@ -1660,6 +1673,10 @@ void QualcommCameraHardware::initDefaultParameters()
         mParameters.set(CameraParameters::KEY_SUPPORTED_VIDEO_HIGH_FRAME_RATE_MODES,
                     hfr_values);
     }
+    mParameters.set(CameraParameters::KEY_HIGH_DYNAMIC_RANGE_IMAGING,
+                    CameraParameters::MCE_DISABLE);
+    mParameters.set(CameraParameters::KEY_SUPPORTED_HDR_IMAGING_MODES,
+                    hdr_values);
     mParameters.set(CameraParameters::KEY_HISTOGRAM,
                     CameraParameters::HISTOGRAM_DISABLE);
     mParameters.set(CameraParameters::KEY_SUPPORTED_HISTOGRAM_MODES,
@@ -3254,7 +3271,6 @@ bool QualcommCameraHardware::initRaw(bool initJpegHeap)
     int postViewBufferSize;
     uint32_t pictureAspectRatio;
     uint32_t i;
-
     mParameters.getPictureSize(&mPictureWidth, &mPictureHeight);
     if (updatePictureDimension(mParameters, mPictureWidth, mPictureHeight)) {
         mDimension.picture_width = mPictureWidth;
@@ -3407,7 +3423,7 @@ bool QualcommCameraHardware::initRaw(bool initJpegHeap)
                      MemoryHeapBase::READ_ONLY | MemoryHeapBase::NO_CACHING,
                      MSM_PMEM_MAINIMG,
                      mJpegMaxSize,
-                     kRawBufferCount,
+                     numCapture,
                      mRawSize,
                      mCbCrOffsetRaw,
                      yOffset,
@@ -3432,7 +3448,7 @@ bool QualcommCameraHardware::initRaw(bool initJpegHeap)
         LOGV("initRaw: initializing mJpegHeap.");
         mJpegHeap =
             new AshmemPool(mJpegMaxSize,
-                           kJpegBufferCount,
+                           numCapture,
                            0, // we do not know how big the picture will be
                            "jpeg");
 
@@ -3452,7 +3468,7 @@ bool QualcommCameraHardware::initRaw(bool initJpegHeap)
                          MemoryHeapBase::READ_ONLY | MemoryHeapBase::NO_CACHING,
                          MSM_PMEM_THUMBNAIL,
                          postViewBufferSize,
-                         1,
+                         numCapture,
                          postViewBufferSize,
                          CbCrOffsetPostview,
                          0,
@@ -3468,10 +3484,10 @@ bool QualcommCameraHardware::initRaw(bool initJpegHeap)
 
     /* frame all the exif and encode information into encode_params_t */
 
-    initImageEncodeParameters(1);
+    initImageEncodeParameters(numCapture);
     /* fill main image size, thumbnail size, postview size into capture_params_t*/
     memset(&mImageCaptureParms, 0, sizeof(capture_params_t));
-    mImageCaptureParms.num_captures = 1;
+    mImageCaptureParms.num_captures = numCapture;
     mImageCaptureParms.picture_width = mPictureWidth;
     mImageCaptureParms.picture_height = mPictureHeight;
     mImageCaptureParms.postview_width = mPostviewWidth;
@@ -3638,7 +3654,7 @@ sp<IMemoryHeap> QualcommCameraHardware::getPreviewHeap() const
 status_t QualcommCameraHardware::startPreviewInternal()
 {
    LOGV("in startPreviewInternal : E");
-   if(mZslEnable){
+   if(mZslEnable && !mZslPanorama){
        LOGE("start zsl Preview called");
        mCamOps.mm_camera_start(CAMERA_OPS_ZSL_STREAMING_CB,NULL, NULL);
        if (mCurrentTarget == TARGET_MSM8660) {
@@ -4218,8 +4234,10 @@ status_t QualcommCameraHardware::takePicture()
     }
     if(!mZslEnable || mZslFlashEnable)
         stopPreviewInternal();
-    else {
-	LOGE("Calling stop preview");
+    else if(mZslEnable && !mZslPanorama) {
+        /* Dont stop preview if ZSL Panorama is enabled for
+         * Continuous viewfinder support*/
+        LOGE("Calling stop preview");
         mCamOps.mm_camera_stop(CAMERA_OPS_ZSL_STREAMING_CB,NULL, NULL);
     }
 
@@ -4409,6 +4427,8 @@ status_t QualcommCameraHardware::setParameters(const CameraParameters& params)
     if ((rc = setOrientation(params)))  final_rc = rc;
     if ((rc = setLensshadeValue(params)))  final_rc = rc;
     if ((rc = setMCEValue(params)))  final_rc = rc;
+    if ((rc = setHDRImaging(params)))  final_rc = rc;
+    if ((rc = setExpBracketing(params)))  final_rc = rc;
     if ((rc = setPictureFormat(params))) final_rc = rc;
     if ((rc = setSharpness(params)))    final_rc = rc;
     if ((rc = setSaturation(params)))   final_rc = rc;
@@ -4423,6 +4443,7 @@ status_t QualcommCameraHardware::setParameters(const CameraParameters& params)
     if ((rc = setOverlayFormats(params)))  final_rc = rc;
     if ((rc = setRedeyeReduction(params)))  final_rc = rc;
     if ((rc = setDenoise(params)))  final_rc = rc;
+    if ((rc = setZslParam(params)))  final_rc = rc;
     if ((rc = setSnapshotCount(params)))  final_rc = rc;
     const char *str = params.get(CameraParameters::KEY_SCENE_MODE);
     int32_t value = attr_lookup(scenemode, sizeof(scenemode) / sizeof(str_map), str);
@@ -5590,7 +5611,7 @@ void QualcommCameraHardware::receiveRawPicture(status_t status,struct msm_frame 
         // Find the offset within the heap of the current buffer.
         offset_addr = (ssize_t)postviewframe->buffer - (ssize_t)mPostviewHeap->mHeap->base();
         offset = offset_addr / mPostviewHeap->mAlignedBufferSize;
-        if(mUseOverlay) {
+        if(mUseOverlay && !mZslPanorama) {
             mOverlayLock.lock();
             if(mOverlay != NULL) {
                 mOverlay->setFd(mPostviewHeap->mHeap->getHeapID());
@@ -5611,9 +5632,9 @@ void QualcommCameraHardware::receiveRawPicture(status_t status,struct msm_frame 
                         mResetOverlayCrop = true;
                     }else {
                         mIs3DModeOn ?
-                            mOverlay->setCrop(0, 0, 
+                            mOverlay->setCrop(0, 0,
                                       2 * mPostviewWidth, mPostviewHeight) :
-                            mOverlay->setCrop(0, 0, 
+                            mOverlay->setCrop(0, 0,
                                       mPostviewWidth, mPostviewHeight);
                     }
                 }
@@ -5719,7 +5740,7 @@ void QualcommCameraHardware::receiveJpegPicture(status_t status, mm_camera_buffe
               mDataCallback(CAMERA_MSG_COMPRESSED_IMAGE, buffer, mCallbackCookie);
           buffer = NULL;
       } else {
-        LOGV("JPEG callback was cancelled--not delivering image.");
+        LOGE("JPEG callback was cancelled--not delivering image.");
       }
       if(numJpegReceived == numCapture){
           mJpegThreadWaitLock.lock();
@@ -6215,6 +6236,7 @@ status_t QualcommCameraHardware::setFlash(const CameraParameters& params)
                                        sizeof(value), (void *)&value);
             if(mZslEnable && (value != LED_MODE_OFF)){
                     mParameters.set("num-snaps-per-shutter", "1");
+                    LOGI("%s Setting num-snaps-per-shutter to 1", __FUNCTION__);
                     numCapture = 1;
             }
             return ret ? NO_ERROR : UNKNOWN_ERROR;
@@ -6328,6 +6350,50 @@ status_t QualcommCameraHardware::setHighFrameRate(const CameraParameters& params
     }
     LOGE("Invalid HFR value: %s", (str == NULL) ? "NULL" : str);
     return BAD_VALUE;
+}
+
+status_t QualcommCameraHardware::setHDRImaging(const CameraParameters& params)
+{
+
+    if(!mCfgControl.mm_camera_is_supported(CAMERA_PARM_HDR) && mZslEnable) {
+        LOGI("Parameter HDR is not supported for this sensor/ ZSL mode");
+        return NO_ERROR;
+    }
+    return NO_ERROR;
+}
+
+status_t QualcommCameraHardware::setExpBracketing(const CameraParameters& params)
+{
+    if(!mCfgControl.mm_camera_is_supported(CAMERA_PARM_HDR) && mZslEnable) {
+        LOGI("Parameter Exposure Bracketing is not supported for this sensor/ZSL mode");
+        return NO_ERROR;
+    }
+    const char *str = params.get("capture-burst-exposures");
+    if ((str != NULL) && (!mHdrMode)) {
+        char  exp_val[10];
+        exp_bracketing_t temp;
+        mExpBracketMode = true;
+        temp.mode = EXP_BRACKETING_MODE;
+        temp.hdr_enable = true;
+        /* App sets values between MAX_EXP_COMP to MIN_EXP_COMP
+           ie for -12 to +12
+           eg: "-6,0,6" */
+        strcpy(exp_val,str);
+        temp.total_frames = (strlen(exp_val) >  MAX_SNAPSHOT_BUFFERS -2) ?
+            MAX_SNAPSHOT_BUFFERS -2 : strlen(exp_val);
+        temp.total_hal_frames = temp.total_frames;
+        temp.values = exp_val;
+        LOGI("%s: setting Exposure Bracketing value of %s", __FUNCTION__, temp.values);
+        mParameters.set("capture-burst-exposures", str);
+        if(!mZslEnable){
+            numCapture = temp.total_frames;
+        }
+        LOGE("setExpBracketing: total_hal_frames =%d, values =%d", temp.total_hal_frames, temp.values);
+        native_set_parms(CAMERA_PARM_HDR, sizeof(exp_bracketing_t), (void *)&temp);
+        return NO_ERROR;
+    } else
+        mExpBracketMode = false;
+    return NO_ERROR;
 }
 
 status_t QualcommCameraHardware::setLensshadeValue(const CameraParameters& params)
@@ -6730,26 +6796,51 @@ status_t QualcommCameraHardware::setDenoise(const CameraParameters& params)
     return BAD_VALUE;
 }
 
+status_t QualcommCameraHardware::setZslParam(const CameraParameters& params)
+{
+    if(!mZslEnable) {
+        LOGV("Zsl is not enabled");
+        return NO_ERROR;
+    }
+    /* This ensures that restart of Preview doesnt happen when taking
+     * Snapshot for continuous viewfinder */
+    const char *str = params.get("continuous-temporal-bracketing");
+    if(str !=NULL) {
+        if(!strncmp(str, "enable", 8))
+            mZslPanorama = true;
+        else
+            mZslPanorama = false;
+        return NO_ERROR;
+    }
+    mZslPanorama = false;
+    return NO_ERROR;
+}
+
 status_t QualcommCameraHardware::setSnapshotCount(const CameraParameters& params)
 {
+    int value;
+    char snapshotCount[5];
     if(!mZslEnable){
-        numCapture = 1;
+        value = numCapture;
     } else {
-        /* ZSL case */
+        /* ZSL case: Get value from App */
         const char *str = params.get("num-snaps-per-shutter");
         if (str != NULL) {
-            char snapshotCount[5];
-            int value = atoi(str);
-            if(value > MAX_SNAPSHOT_BUFFERS -2)
-                value = MAX_SNAPSHOT_BUFFERS -2;
-            else if(value < 1)
-                value = 1;
-            sprintf(snapshotCount,"%d",value);
-            numCapture = value;
-            mParameters.set("num-snaps-per-shutter", snapshotCount);
-        }
+            value = atoi(str);
+        } else
+            value = 1;
     }
+    /* Sanity check */
+    if(value > MAX_SNAPSHOT_BUFFERS -2)
+        value = MAX_SNAPSHOT_BUFFERS -2;
+    else if(value < 1)
+        value = 1;
+    sprintf(snapshotCount,"%d",value);
+    numCapture = value;
+    mParameters.set("num-snaps-per-shutter", snapshotCount);
+    LOGI("%s setting num-snaps-per-shutter to %s", __FUNCTION__, snapshotCount);
     return NO_ERROR;
+
 }
 
 status_t QualcommCameraHardware::updateFocusDistances(const char *focusmode)
@@ -7123,20 +7214,12 @@ QualcommCameraHardware::MemPool::~MemPool()
     LOGV("destroying MemPool %s completed", mName);
 }
 
-static bool register_buf(int size,
-                         int frame_size,
-                         int cbcr_offset,
-                         int yoffset,
-                         int pmempreviewfd,
-                         uint32_t offset,
-                         uint8_t *buf,
-                         int pmem_type,
-                         bool vfe_can_write,
-                         bool register_buffer)
-{
+static bool register_buf(int size, int frame_size, int cbcr_offset,
+    int yoffset, int pmempreviewfd, uint32_t offset, uint8_t *buf,
+    int pmem_type,  bool vfe_can_write, bool register_buffer)
+    {
     struct msm_pmem_info pmemBuf;
     CAMERA_HAL_UNUSED(frame_size);
-
     pmemBuf.type     = pmem_type;
     pmemBuf.fd       = pmempreviewfd;
     pmemBuf.offset   = offset;
@@ -7144,21 +7227,17 @@ static bool register_buf(int size,
     pmemBuf.vaddr    = buf;
     pmemBuf.y_off    = yoffset;
     pmemBuf.cbcr_off = cbcr_offset;
-
     pmemBuf.active   = vfe_can_write;
-
     LOGV("register_buf:  reg = %d buffer = %p",
-         !register_buffer, buf);
+        !register_buffer, buf);
     if(native_start_ops(register_buffer ? CAMERA_OPS_REGISTER_BUFFER :
         CAMERA_OPS_UNREGISTER_BUFFER ,(void *)&pmemBuf) < 0) {
-         LOGE("register_buf: MSM_CAM_IOCTL_(UN)REGISTER_PMEM  error %s",
-               strerror(errno));
-         return false;
-         }
-
+        LOGE("register_buf: MSM_CAM_IOCTL_(UN)REGISTER_PMEM  error %s",
+            strerror(errno));
+        return false;
+        }
     return true;
-
-}
+    }
 
 status_t QualcommCameraHardware::MemPool::dump(int fd, const Vector<String16>& args) const
 {
@@ -7389,7 +7468,7 @@ bool QualcommCameraHardware::storePreviewFrameForPostview(void) {
         memcpy(mLastPreviewFrameHeap->mHeap->base(),
                (uint8_t *)mLastQueuedFrame, mPreviewFrameSize );
 
-        if(mUseOverlay) {
+        if(mUseOverlay && !mZslPanorama) {
             mOverlayLock.lock();
             if(mOverlay != NULL){
                 mOverlay->setFd(mLastPreviewFrameHeap->mHeap->getHeapID());

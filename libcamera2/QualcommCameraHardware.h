@@ -373,6 +373,8 @@ private:
     status_t setOrientation(const CameraParameters& params);
     status_t setLensshadeValue(const CameraParameters& params);
     status_t setMCEValue(const CameraParameters& params);
+    status_t setHDRImaging(const CameraParameters& params);
+    status_t setExpBracketing(const CameraParameters& params);
     status_t setISOValue(const CameraParameters& params);
     status_t setPictureFormat(const CameraParameters& params);
     status_t setSharpness(const CameraParameters& params);
@@ -390,6 +392,7 @@ private:
     bool register_record_buffers(bool register_buffer);
     status_t setRedeyeReduction(const CameraParameters& params);
     status_t setDenoise(const CameraParameters& params);
+    status_t setZslParam(const CameraParameters& params);
     status_t setSnapshotCount(const CameraParameters& params);
     void setGpsParameters();
     bool storePreviewFrameForPostview();
@@ -480,6 +483,7 @@ private:
     int mPostviewHeight;
     int mDenoiseValue;
     int mZslEnable;
+    int mZslPanorama;
     bool mZslFlashEnable;
     cam_3d_frame_format_t mSnapshot3DFormat;
     bool mSnapshotCancel;
@@ -488,6 +492,8 @@ private:
     int mActualPictWidth;
     int mActualPictHeight;
     bool mUseJpegDownScaling;
+    bool mHdrMode;
+    bool mExpBracketMode;
 };
 
 }; // namespace android
